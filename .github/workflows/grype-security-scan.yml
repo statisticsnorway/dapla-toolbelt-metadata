@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - chore/add-filtered-grype-scan
   schedule:
     - cron: "0 0 * * *" # Runs every day at midnight
 
