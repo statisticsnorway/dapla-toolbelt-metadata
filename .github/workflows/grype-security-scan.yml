@@ -125,19 +125,17 @@ jobs:
           jq -e '
             (.version | type == "string")
             and (.runs | type == "array")
-            and all(.runs[];
-              (
-                (.tool.driver.rules | type == "array")
-                and (.results | type == "array")
-                and (
-                  ([.tool.driver.rules[]?.id] | unique) as $ids
-                  | all(
-                      .results[]?.ruleId;
-                      . as $id
-                      | ($ids | index($id)) != null
-                    )
-                )
-              )
+            and (
+              ([.runs[] | .tool.driver.rules | type]
+                | all(. == "array"))
+              and
+              ([.runs[] | .results | type]
+                | all(. == "array"))
+            )
+            and (
+              ([.runs[].results[]?.ruleId] | unique) as $result_ids
+              | ([.runs[].tool.driver.rules[]?.id] | unique) as $rule_ids
+              | (($result_ids - $rule_ids) | length == 0)
             )
           ' filtered.sarif >/dev/null
 
