@@ -1,0 +1,150 @@
+name: Grype security scan
+
+on:
+  push:
+    branches:
+      - main
+      - chore/add-filtered-grype-scan
+  schedule:
+    - cron: "0 0 * * *" # Runs every day at midnight
+
+jobs:
+  grype-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    env:
+      RISK_THRESHOLD: "0.1"
+      SEVERITIES: "High,Critical"
+      SCAN_DIR: .scan/python
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Prepare Python scan folder
+        run: |
+          mkdir -p "$SCAN_DIR"
+          cp pyproject.toml uv.lock "$SCAN_DIR/"
+          ls -la "$SCAN_DIR"
+
+      - name: Display scan result as table
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          path: ${{ env.SCAN_DIR }}
+          output-format: table
+          fail-build: false
+          severity-cutoff: high
+
+      - name: Create SARIF file
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          path: ${{ env.SCAN_DIR }}
+          fail-build: false
+          severity-cutoff: high
+
+      - name: Install Grype and jq
+        env:
+          GRYPE_VERSION: v0.114.0
+        run: |
+          curl -sSfL "https://raw.githubusercontent.com/anchore/grype/${GRYPE_VERSION}/install.sh" \
+            | sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
+          sudo apt-get update
+          sudo apt-get install -y jq
+
+      - name: Run Grype report script
+        uses: statisticsnorway/metadata-system/.github/actions/grype-report@0030f4b35edda42ef311c9d7a6a88d885176df6e
+        with:
+          image: dir:${{ env.SCAN_DIR }}
+          risk-threshold: ${{ env.RISK_THRESHOLD }}
+          severities: ${{ env.SEVERITIES }}
+
+      - name: Build RISK map
+        run: |
+          jq '
+            map({ key: (.vulnerability // ""), value: ((.risk // 0) | tonumber) })
+            | map(select(.key != ""))
+            | from_entries
+          ' filtered-vulns.json > risk-map.json
+          echo "RISK map entries: $(jq 'length' risk-map.json)"
+
+      - name: Filter SARIF
+        run: |
+          jq --argjson threshold "${RISK_THRESHOLD}" \
+            --slurpfile riskMap risk-map.json '
+            def as_array(x): if (x | type) == "array" then x else [] end;
+            def as_object(x): if (x | type) == "object" then x else {} end;
+
+            def vuln_id_from_rule_id(x):
+              (x // "") | split("-")
+              | if length >= 3 and .[0] == "CVE" then .[0:3] | join("-")
+                elif length >= 4 and .[0] == "GHSA" then .[0:4] | join("-")
+                else "" end;
+
+            ($riskMap[0] // {}) as $risk
+            | .runs |= (
+                as_array(.)
+                | map(
+                    .results = (
+                      as_array(.results)
+                      | map(select(type == "object"))
+                      | map(
+                          . as $r
+                          | (($risk[vuln_id_from_rule_id($r.ruleId)] // 0) | tonumber) as $riskScore
+                          | select((($r.level // "") == "error") and ($riskScore > $threshold))
+                          | .message.text = "[RISK " + ($riskScore | tostring) + "] " + ($r.message.text // "")
+                        )
+                    )
+                    | (as_array(.results) | map(.ruleId | select(type == "string")) | unique) as $keep
+                    | .tool.driver.rules = (
+                        as_array(.tool.driver.rules)
+                        | map(select(type == "object" and (.id | type) == "string"))
+                        | map(select(.id as $id | ($keep | index($id)) != null))
+                        | map(
+                            .properties = as_object(.properties)
+                            | .properties["security-severity"] =
+                                (($risk[vuln_id_from_rule_id(.id)] // 0) | tostring)
+                          )
+                      )
+                  )
+              )
+          ' "${{ steps.scan.outputs.sarif }}" > filtered.sarif
+
+          echo "Kept results: $(jq '[.runs[].results[]] | length' filtered.sarif)"
+
+      - name: Validate filtered SARIF
+        run: |
+          set -euo pipefail
+
+          jq -e '
+            (.version | type == "string")
+            and (.runs | type == "array")
+            and all(.runs[];
+              (.tool.driver.rules | type == "array")
+              and (.results | type == "array")
+              and ([.tool.driver.rules[]?.id] | unique) as $ids
+              | all(.results[]?.ruleId; . as $id | ($ids | index($id)) != null)
+            )
+          ' filtered.sarif >/dev/null
+
+          echo "SARIF: OK"
+
+      - name: Upload SARIF report
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: filtered.sarif
+          category: grype-python
+
+      - name: Upload filtered report artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: grype-reports-python
+          path: |
+            grype-report.json
+            filtered-vulns.json
