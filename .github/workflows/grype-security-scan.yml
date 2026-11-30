@@ -126,10 +126,18 @@ jobs:
             (.version | type == "string")
             and (.runs | type == "array")
             and all(.runs[];
-              (.tool.driver.rules | type == "array")
-              and (.results | type == "array")
-              and ([.tool.driver.rules[]?.id] | unique) as $ids
-              | all(.results[]?.ruleId; . as $id | ($ids | index($id)) != null)
+              (
+                (.tool.driver.rules | type == "array")
+                and (.results | type == "array")
+                and (
+                  ([.tool.driver.rules[]?.id] | unique) as $ids
+                  | all(
+                      .results[]?.ruleId;
+                      . as $id
+                      | ($ids | index($id)) != null
+                    )
+                )
+              )
             )
           ' filtered.sarif >/dev/null
 
