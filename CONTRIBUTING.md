@@ -72,6 +72,11 @@ uv sync
 
 ## How to test the project
 
+For shared Python conventions covering uv, Nox, pytest, Ruff, mypy, and
+generated-code exceptions, follow Home's `docs/standards/python.md`. Resolve Home
+as described in [AGENTS.md](AGENTS.md); project-specific commands and
+configuration remain authoritative here.
+
 Run the full test suite:
 
 ```console
@@ -97,14 +102,12 @@ For example, invoke the unit test suite like this:
 nox --session=tests
 ```
 
-Unit tests are located in the _tests_ directory,
-and are written using the [pytest] testing framework.
+Unit tests are located in the _tests_ directory.
 
 ### Recommended editor tooling
 
 For a comfortable development experience we recommend the following tools/extensions/language servers as a minimum:
 
-- [Ruff](https://docs.astral.sh/ruff/editors/setup/)
 - [Tombi](https://tombi-toml.github.io/tombi/docs/editors) (for TOML files)
 
 ## How to incorporate breaking model changes
@@ -148,7 +151,6 @@ This will allow a chance to talk it over with the owners and validate your appro
 [uv]: https://docs.astral.sh/uv/
 [pipx]: https://pipx.pypa.io/
 [nox]: https://nox.thea.codes/
-[pytest]: https://pytest.readthedocs.io/
 [pull request]: https://github.com/statisticsnorway/dapla-toolbelt-metadata/pulls
 
 <!-- github-only -->
